@@ -11,7 +11,7 @@ import time
 
 import fire
 
-PORT = int(os.environ.get("PORT", "8765"))
+PORT = int(os.environ.get("PORT", "8766"))
 FPS = int(os.environ.get("FPS", "24"))
 SIZE = os.environ.get("RESOLUTION", "1280x720")
 VBITRATE = os.environ.get("VIDEO_BITRATE", "2500k")

@@ -3,5 +3,5 @@ services:
     build: .
     container_name: cozy-fire
     ports:
-      - "8765:8765"
+      - "8766:8766"
     restart: unless-stopped
