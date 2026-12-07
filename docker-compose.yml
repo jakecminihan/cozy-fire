@@ -4,4 +4,8 @@ services:
     container_name: cozy-fire
     ports:
       - "8766:8766"
+    volumes:
+      - ./videos:/video:ro   # drop a video here to stream it instead of the generated fire
+    # environment:
+    #   VIDEO_FILE: my-fireplace.mp4   # pick one if the folder holds several
     restart: unless-stopped

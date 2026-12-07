@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cozy Fire</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔥</text></svg>">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: Georgia, serif; }
   video { width: 100vw; height: 100vh; object-fit: cover; display: block; }
@@ -23,13 +24,18 @@
 <script>
   const v = document.getElementById('v'), hint = document.getElementById('hint');
   const src = '/hls/fire.m3u8';
+  let hls = null;
   function load() {
+    if (hls) { hls.destroy(); hls = null; }
+    v.removeAttribute('src'); v.load();  // fully reset the element before retrying
     if (window.Hls && Hls.isSupported()) {
-      const hls = new Hls({ liveSyncDurationCount: 3 });
+      hls = new Hls({ liveSyncDurationCount: 3 });
       hls.loadSource(src); hls.attachMedia(v);
-      hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) { hls.destroy(); setTimeout(load, 3000); } });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+      hls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) setTimeout(load, 3000); });
     } else {
       v.src = src;  // Safari / iOS play HLS natively
+      v.onerror = () => setTimeout(load, 3000);
     }
   }
   load();

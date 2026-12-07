@@ -9,12 +9,17 @@ import sys
 import threading
 import time
 
+import glob
+import json
+
 import fire
 
 PORT = int(os.environ.get("PORT", "8766"))
 FPS = int(os.environ.get("FPS", "24"))
 SIZE = os.environ.get("RESOLUTION", "1280x720")
 VBITRATE = os.environ.get("VIDEO_BITRATE", "2500k")
+VIDEO_DIR = os.environ.get("VIDEO_DIR", "/video")
+VIDEO_FILE = os.environ.get("VIDEO_FILE", "")  # optional; else first video in VIDEO_DIR
 HLS_DIR = "/tmp/hls"
 WWW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "www")
 
@@ -56,10 +61,70 @@ def ffmpeg_cmd():
     ]
 
 
+def find_video():
+    if VIDEO_FILE:
+        p = VIDEO_FILE if os.path.isabs(VIDEO_FILE) else os.path.join(VIDEO_DIR, VIDEO_FILE)
+        return p if os.path.isfile(p) else None
+    files = [f for ext in ("mp4", "mkv", "webm", "mov", "m4v", "avi")
+             for f in glob.glob(os.path.join(VIDEO_DIR, f"*.{ext}"))]
+    return sorted(files)[0] if files else None
+
+
+def probe(path):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name",
+         "-of", "json", path], capture_output=True, text=True, check=True).stdout
+    codecs = {}
+    for st in json.loads(out).get("streams", []):
+        codecs.setdefault(st["codec_type"], st["codec_name"])
+    return codecs.get("video"), codecs.get("audio")
+
+
+def file_cmd(path):
+    """Loop a video file forever as a live HLS stream.
+
+    Codecs a browser/VLC can play from HLS (h264, hevc, vp9, av1 - i.e. what
+    YouTube serves, including 4K) are passed through untouched, so full quality
+    costs ~no CPU. Anything else is re-encoded to h264 at VIDEO_BITRATE.
+    """
+    vcodec, acodec = probe(path)
+    print(f"📼 streaming {os.path.basename(path)} (video={vcodec}, audio={acodec})", flush=True)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning",
+           "-stream_loop", "-1", "-re", "-i", path, "-map", "0:v:0"]
+    if acodec:
+        cmd += ["-map", "0:a:0"]
+    if vcodec in ("h264", "hevc", "vp9", "av1"):
+        cmd += ["-c:v", "copy"]
+        if vcodec == "hevc":
+            cmd += ["-tag:v", "hvc1"]  # Safari/Apple TV want this tag
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-b:v", VBITRATE,
+                "-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*2)"]
+    if acodec:
+        cmd += ["-c:a", "copy"] if acodec == "aac" else ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+    return cmd + [
+        "-f", "hls", "-hls_time", "4", "-hls_list_size", "6",
+        "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
+        "-hls_flags", "delete_segments+omit_endlist+temp_file",
+        os.path.join(HLS_DIR, "fire.m3u8"),
+    ]
+
+
+def reset_hls():
+    shutil.rmtree(HLS_DIR, ignore_errors=True)
+    os.makedirs(HLS_DIR)
+
+
 def broadcast_forever():
+    video = find_video()
+    if video:
+        while True:
+            reset_hls()
+            subprocess.run(file_cmd(video))
+            print("stream stopped, restarting in 2s…", file=sys.stderr, flush=True)
+            time.sleep(2)
     while True:
-        shutil.rmtree(HLS_DIR, ignore_errors=True)
-        os.makedirs(HLS_DIR)
+        reset_hls()
         fp = fire.Fireplace()
         proc = subprocess.Popen(ffmpeg_cmd(), stdin=subprocess.PIPE)
         print("🔥 fire lit", flush=True)
