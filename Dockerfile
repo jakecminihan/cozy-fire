@@ -13,6 +13,6 @@ open('www/hls.min.js','wb').write(t.extractfile('package/dist/hls.min.js').read(
 COPY fire.py run.py ./
 COPY www/index.html www/
 
-ENV PORT=8080 FPS=24 RESOLUTION=1280x720 VIDEO_BITRATE=2500k PYTHONUNBUFFERED=1
-EXPOSE 8080
+ENV PORT=8765 FPS=24 RESOLUTION=1280x720 VIDEO_BITRATE=2500k PYTHONUNBUFFERED=1
+EXPOSE 8765
 CMD ["python", "run.py"]

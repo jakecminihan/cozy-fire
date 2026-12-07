@@ -14,8 +14,8 @@ Then, from any device on your LAN:
 
 | How                     | Where                                         |
 |-------------------------|-----------------------------------------------|
-| Browser / phone / TV    | `http://<host-ip>:8080/` (click to unmute, **F** = fullscreen) |
-| VLC, mpv, Kodi, etc.    | `http://<host-ip>:8080/hls/fire.m3u8`         |
+| Browser / phone / TV    | `http://<host-ip>:8765/` (click to unmute, **F** = fullscreen) |
+| VLC, mpv, Kodi, etc.    | `http://<host-ip>:8765/hls/fire.m3u8`         |
 
 ## Settings (environment variables)
 
@@ -24,7 +24,7 @@ Then, from any device on your LAN:
 | `RESOLUTION`    | `1280x720` |
 | `FPS`           | `24`       |
 | `VIDEO_BITRATE` | `2500k`    |
-| `PORT`          | `8080`     |
+| `PORT`          | `8765`     |
 
 Uses roughly one CPU core at the defaults (x264 encode + the fire simulation).
 
