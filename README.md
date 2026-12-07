@@ -1,8 +1,8 @@
 # 🔥 cozy-fire
 
 A Docker container that broadcasts an endless crackling fireplace (video + audio)
-over your local network: either a procedurally generated one, or a video of your own. Nothing is a loop: the
-flames, sparks and crackles are generated live, so it never repeats.
+over your local network: either a procedurally generated one (flames, sparks and
+crackles made live, so it never repeats) or a looping video of your own.
 
 ## Run
 
