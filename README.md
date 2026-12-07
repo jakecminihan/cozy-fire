@@ -34,6 +34,21 @@ folder empty you get the generated fire.
 Heads-up: Chrome, Edge, Firefox and VLC play VP9/AV1 fine; Safari, iPhones and
 Apple TVs only play AV1 on recent hardware, and VP9 patchily.
 
+## Background music
+
+Put songs (`.mp3`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.flac`, `.wav`) in `music/` and restart.
+They play shuffled, on a loop, as if from a record player in the next room:
+muffled, with a bit of room echo and a faint vinyl crackle. New songs added
+while it's running are picked up at the next shuffle.
+
+- In the browser it starts with the fire when you click; the faint button in
+  the bottom-right corner pauses and resumes it.
+- It's its own stream at `http://<host-ip>:8766/music/music.m3u8`. To hear it in
+  VLC alongside the fire:
+  `vlc http://<host-ip>:8766/hls/fire.m3u8 --input-slave=http://<host-ip>:8766/music/music.m3u8`
+
+With `music/` empty there's no music and no button.
+
 ## Settings (environment variables)
 
 | Var             | Default    |
@@ -43,11 +58,15 @@ Apple TVs only play AV1 on recent hardware, and VP9 patchily.
 | `VIDEO_BITRATE` | `2500k`    |
 | `PORT`          | `8766`     |
 | `VIDEO_FILE`    | first file in `videos/` |
+| `MUSIC_VOLUME`  | `0.8` (music level) |
+| `MUSIC_MUFFLE`  | `3200` (Hz; lower = further away) |
+| `MUSIC_ROOM`    | `0.35` (room echo, 0 = none) |
+| `MUSIC_CRACKLE` | `0.5` (vinyl crackle, 0 = none) |
 
 Uses roughly one CPU core at the defaults (x264 encode + the fire simulation).
 
 ## Files
 
 - `fire.py` – the fire renderer (heat-diffusion flames, glowing logs, coals, sparks)
-- `run.py` – pipes frames + synthesized crackle audio into ffmpeg → HLS, and serves the web player
+- `run.py` – pipes frames + synthesized crackle audio into ffmpeg → HLS, streams the background music, and serves the web player
 - `www/index.html` – the full-screen player (hls.js is bundled at build time, so viewers don't need internet)
