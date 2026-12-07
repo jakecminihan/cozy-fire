@@ -11,6 +11,7 @@ import time
 
 import glob
 import json
+import random
 
 import fire
 
@@ -20,7 +21,14 @@ SIZE = os.environ.get("RESOLUTION", "1280x720")
 VBITRATE = os.environ.get("VIDEO_BITRATE", "2500k")
 VIDEO_DIR = os.environ.get("VIDEO_DIR", "/video")
 VIDEO_FILE = os.environ.get("VIDEO_FILE", "")  # optional; else first video in VIDEO_DIR
+MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music")
+MUSIC_VOLUME = float(os.environ.get("MUSIC_VOLUME", "0.8"))
+MUSIC_MUFFLE = int(os.environ.get("MUSIC_MUFFLE", "3200"))       # Hz; lower = further away
+MUSIC_ROOM = float(os.environ.get("MUSIC_ROOM", "0.35"))         # reverb amount 0..1
+MUSIC_CRACKLE = float(os.environ.get("MUSIC_CRACKLE", "0.5"))    # 0 = off
+MUSIC_EXTS = ("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
 HLS_DIR = "/tmp/hls"
+MUSIC_HLS = "/tmp/hls-music"
 WWW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "www")
 
 # Crackling fire audio, built entirely from ffmpeg generators:
@@ -139,11 +147,93 @@ def broadcast_forever():
         time.sleep(2)
 
 
+# ---------------------------------------------------------------- music ----
+# A separate audio-only live stream (/music/music.m3u8) of the tracks in
+# MUSIC_DIR, shuffled, made to sound like a record playing in the next room:
+# bass and treble rolled off, a short synthetic room reverb, and a faint
+# vinyl crackle. Kept apart from the fire stream so the web player can
+# pause it on its own.
+
+SR, CH = 44100, 2
+GAP = b"\0" * int(SR * CH * 2 * 1.5)  # 1.5s of silence between tracks
+
+# room: a cluster of early reflections fading out over ~170ms
+ROOM_DELAYS = [19, 37, 53, 79, 113, 167]
+ROOM_DECAYS = [0.32, 0.28, 0.24, 0.18, 0.13, 0.08]
+# vinyl: faint hiss plus short, soft pops and the odd bigger one
+VINYL = ("aevalsrc=exprs="
+         "'st(1,if(lt(random(0),0.00009),0.25+0.75*pow(random(3),3),ld(1)*0.92));"
+         "(random(2)*2-1)*(0.02+ld(1))'"
+         f":s={SR},bandpass=f=2400:width_type=q:w=0.6")
+
+
+def music_tracks():
+    return [f for ext in MUSIC_EXTS for f in glob.glob(os.path.join(MUSIC_DIR, f"*.{ext}"))]
+
+
+def music_cmd():
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning",
+           "-thread_queue_size", "64",
+           "-re", "-f", "s16le", "-ar", str(SR), "-ac", str(CH), "-i", "pipe:0"]
+    chain = (f"[0:a]highpass=f=120,lowpass=f={MUSIC_MUFFLE},"
+             f"volume={MUSIC_VOLUME}[m];")
+    if MUSIC_CRACKLE > 0:
+        cmd += ["-re", "-f", "lavfi", "-i", VINYL]
+        chain += (f"[1:a]aformat=channel_layouts=stereo,volume={MUSIC_CRACKLE * 0.12}[c];"
+                  "[m][c]amix=inputs=2:normalize=0[m];")
+    scale = MUSIC_ROOM / 0.35
+    decays = "|".join(f"{min(d * scale, 0.95):.3f}" for d in ROOM_DECAYS)
+    if MUSIC_ROOM > 0:
+        chain += ("[m]aecho=in_gain=0.8:out_gain=0.6:"
+                  f"delays={'|'.join(map(str, ROOM_DELAYS))}:decays={decays}[m];")
+    chain += "[m]alimiter=limit=0.9,aformat=channel_layouts=stereo[a]"
+    return cmd + [
+        "-filter_complex", chain, "-map", "[a]",
+        "-c:a", "aac", "-b:a", "128k",
+        "-f", "hls", "-hls_time", "4", "-hls_list_size", "6",
+        "-hls_flags", "delete_segments+omit_endlist+temp_file",
+        os.path.join(MUSIC_HLS, "music.m3u8"),
+    ]
+
+
+def music_forever():
+    """Decode tracks one by one to raw PCM and feed them into one long-running
+    encoder, so the stream never restarts between songs."""
+    while True:
+        shutil.rmtree(MUSIC_HLS, ignore_errors=True)
+        os.makedirs(MUSIC_HLS)
+        enc = subprocess.Popen(music_cmd(), stdin=subprocess.PIPE)
+        try:
+            while True:
+                tracks = music_tracks()
+                if not tracks:
+                    enc.stdin.write(GAP)  # folder emptied: keep the stream alive quietly
+                    continue
+                random.shuffle(tracks)
+                for t in tracks:
+                    print(f"🎵 {os.path.basename(t)}", flush=True)
+                    dec = subprocess.Popen(
+                        ["ffmpeg", "-v", "error", "-i", t, "-vn", "-f", "s16le",
+                         "-ar", str(SR), "-ac", str(CH), "pipe:1"],
+                        stdout=subprocess.PIPE)
+                    shutil.copyfileobj(dec.stdout, enc.stdin, 1 << 16)
+                    dec.wait()
+                    enc.stdin.write(GAP)
+        except (BrokenPipeError, OSError):
+            pass
+        enc.kill()
+        enc.wait()
+        print("music stopped, restarting in 2s…", file=sys.stderr, flush=True)
+        time.sleep(2)
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     def translate_path(self, path):
         p = path.split("?", 1)[0]
         if p.startswith("/hls/"):
             return os.path.join(HLS_DIR, os.path.basename(p))
+        if p.startswith("/music/"):
+            return os.path.join(MUSIC_HLS, os.path.basename(p))
         return super().translate_path(path)
 
     def end_headers(self):
@@ -163,6 +253,9 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 if __name__ == "__main__":
     threading.Thread(target=broadcast_forever, daemon=True).start()
+    if music_tracks():
+        threading.Thread(target=music_forever, daemon=True).start()
     handler = lambda *a, **kw: Handler(*a, directory=WWW, **kw)
-    print(f"Serving on http://0.0.0.0:{PORT}  (stream: /hls/fire.m3u8)", flush=True)
+    print(f"Serving on http://0.0.0.0:{PORT}  (stream: /hls/fire.m3u8"
+          f"{', music: /music/music.m3u8' if music_tracks() else ''})", flush=True)
     Server(("0.0.0.0", PORT), handler).serve_forever()

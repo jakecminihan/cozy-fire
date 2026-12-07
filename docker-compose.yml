@@ -6,6 +6,8 @@ services:
       - "8766:8766"
     volumes:
       - ./videos:/video:ro   # drop a video here to stream it instead of the generated fire
+      - ./music:/music:ro    # drop songs here for background music
     # environment:
     #   VIDEO_FILE: my-fireplace.mp4   # pick one if the folder holds several
+    #   MUSIC_MUFFLE: 2500             # lower = music sounds further away
     restart: unless-stopped

@@ -1,4 +1,6 @@
 videos/*
 !videos/.gitkeep
+music/*
+!music/.gitkeep
 www/hls.min.js
 __pycache__/

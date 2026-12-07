@@ -15,11 +15,21 @@
     transition: opacity .8s;
   }
   #hint.gone { opacity: 0; pointer-events: none; }
+  #music {
+    position: fixed; right: 16px; bottom: 16px; width: 30px; height: 30px; padding: 0;
+    display: none; place-items: center; border-radius: 50%; cursor: pointer;
+    background: transparent; color: #f4c27a; border: 1px solid currentColor;
+    opacity: .15; transition: opacity .3s;
+  }
+  #music.ready { display: grid; }
+  #music:hover, #music:focus-visible { opacity: .7; outline: none; }
 </style>
 </head>
 <body>
 <video id="v" playsinline autoplay muted></video>
 <div id="hint">🔥 click to warm up (sound on) · F for fullscreen</div>
+<audio id="m" playsinline></audio>
+<button id="music" type="button" aria-label="Play music"></button>
 <script src="/hls.min.js"></script>
 <script>
   const v = document.getElementById('v'), hint = document.getElementById('hint');
@@ -39,7 +49,60 @@
     }
   }
   load();
-  hint.onclick = () => { v.muted = false; v.play(); hint.classList.add('gone'); };
+
+  // ---- background music: its own stream, so it can be paused separately ----
+  const m = document.getElementById('m'), btn = document.getElementById('music');
+  const msrc = '/music/music.m3u8';
+  const PLAY = '<svg viewBox="0 0 24 24" width="13" height="13"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>';
+  const PAUSE = '<svg viewBox="0 0 24 24" width="13" height="13"><rect x="7" y="5.5" width="3.5" height="13" rx="1" fill="currentColor"/><rect x="13.5" y="5.5" width="3.5" height="13" rx="1" fill="currentColor"/></svg>';
+  let mhls = null, musicOn = false, fadeTimer = null;
+  btn.innerHTML = PLAY;
+
+  function loadMusic() {
+    if (mhls) { mhls.destroy(); mhls = null; }
+    if (window.Hls && Hls.isSupported()) {
+      mhls = new Hls({ liveSyncDurationCount: 3 });
+      mhls.loadSource(msrc); mhls.attachMedia(m);
+      mhls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) setTimeout(loadMusic, 3000); });
+    } else {
+      m.src = msrc;
+    }
+  }
+  function fadeTo(target, done) {          // gentle fade (iOS ignores volume, so it just cuts there)
+    clearInterval(fadeTimer);
+    fadeTimer = setInterval(() => {
+      const d = target - m.volume;
+      if (Math.abs(d) < 0.03) { m.volume = target; clearInterval(fadeTimer); done && done(); }
+      else m.volume += d * 0.15;
+    }, 40);
+  }
+  function setMusic(on) {
+    musicOn = on;
+    btn.innerHTML = on ? PAUSE : PLAY;
+    btn.setAttribute('aria-label', on ? 'Pause music' : 'Play music');
+    if (on) {
+      if (mhls) mhls.startLoad(); else if (!m.src) loadMusic();
+      m.volume = 0; m.play().catch(() => {}); fadeTo(1);
+    } else {
+      fadeTo(0, () => { if (!musicOn) { m.pause(); mhls && mhls.stopLoad(); } });
+    }
+  }
+  btn.onclick = e => { e.stopPropagation(); setMusic(!musicOn); };
+
+  // only show the button if the container has music to play
+  (function checkMusic(tries) {
+    fetch(msrc, { method: 'HEAD', cache: 'no-store' }).then(r => {
+      if (!r.ok) throw 0;
+      btn.classList.add('ready');
+      loadMusic();
+      if (mhls) mhls.stopLoad();
+    }).catch(() => { if (tries > 0) setTimeout(() => checkMusic(tries - 1), 5000); });
+  })(6);   // the music stream takes a few seconds to appear after the container starts
+
+  hint.onclick = () => {
+    v.muted = false; v.play(); hint.classList.add('gone');
+    if (btn.classList.contains('ready')) setMusic(true);   // music starts with the fire
+  };
   document.onkeydown = e => {
     if (e.key === 'f' || e.key === 'F')
       document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
