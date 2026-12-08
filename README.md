@@ -41,10 +41,16 @@ They play shuffled, on a loop, as if from a record player in the next room:
 muffled, with a bit of room echo and a faint vinyl crackle. New songs added
 while it's running are picked up at the next shuffle.
 
-- In the browser it starts with the fire when you click; the faint button in
-  the bottom-right corner pauses and resumes it.
-- It's its own stream at `http://<host-ip>:8766/music/music.m3u8`. To hear it in
-  VLC alongside the fire:
+- In the browser it starts with the fire when you click. The faint buttons in
+  the bottom-right corner pause/resume it and open the **room sound panel**:
+  presets (Next room, Same room, Downstairs, Big hall, Old radio, Clean) and
+  live sliders for volume, muffle (walls between you and the speaker), tinny
+  (small speaker), room size, echo, vinyl crackle and record wobble. Your
+  settings are remembered per browser.
+- The effects run in the browser on a clean copy of the music, so changes are
+  instant. iPhones/iPads get the pre-baked "next room" version, without the panel.
+- For VLC, the pre-baked version is at `http://<host-ip>:8766/music/music.m3u8`.
+  To hear it alongside the fire:
   `vlc http://<host-ip>:8766/hls/fire.m3u8 --input-slave=http://<host-ip>:8766/music/music.m3u8`
 
 With `music/` empty there's no music and no button.
@@ -62,6 +68,9 @@ With `music/` empty there's no music and no button.
 | `MUSIC_MUFFLE`  | `3200` (Hz; lower = further away) |
 | `MUSIC_ROOM`    | `0.35` (room echo, 0 = none) |
 | `MUSIC_CRACKLE` | `0.5` (vinyl crackle, 0 = none) |
+
+The `MUSIC_*` settings shape the pre-baked VLC music and are the room panel's
+starting point (and what its reset button returns to).
 
 Uses roughly one CPU core at the defaults (x264 encode + the fire simulation).
 

@@ -15,21 +15,48 @@
     transition: opacity .8s;
   }
   #hint.gone { opacity: 0; pointer-events: none; }
-  #music {
+  .ctl {
     position: fixed; right: 16px; bottom: 16px; width: 30px; height: 30px; padding: 0;
     display: none; place-items: center; border-radius: 50%; cursor: pointer;
     background: transparent; color: #f4c27a; border: 1px solid currentColor;
     opacity: .15; transition: opacity .3s;
   }
-  #music.ready { display: grid; }
-  #music:hover, #music:focus-visible { opacity: .7; outline: none; }
+  #tune { right: 54px; }
+  .ctl.ready { display: grid; }
+  .ctl:hover, .ctl:focus-visible, .ctl.active { opacity: .7; outline: none; }
+  #panel {
+    position: fixed; right: 16px; bottom: 56px; width: 250px; padding: 12px 14px 10px;
+    color: #f4c27a; font: 13px/1.2 Georgia, serif; border-radius: 10px;
+    background: rgba(18, 9, 4, .82); border: 1px solid rgba(244, 194, 122, .22);
+    backdrop-filter: blur(6px); box-shadow: 0 6px 30px rgba(0, 0, 0, .5);
+    opacity: 0; transform: translateY(6px); pointer-events: none; transition: opacity .25s, transform .25s;
+  }
+  #panel.open { opacity: 1; transform: none; pointer-events: auto; }
+  #panel .row { display: grid; grid-template-columns: 62px 1fr 46px; align-items: center; gap: 8px; margin: 7px 0; }
+  #panel .val { text-align: right; opacity: .6; font-size: 11px; font-variant-numeric: tabular-nums; }
+  #panel input[type=range] { width: 100%; margin: 0; accent-color: #e8923a; }
+  #presets { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 8px; }
+  #panel button.chip {
+    font: inherit; font-size: 11px; color: inherit; background: transparent; cursor: pointer;
+    border: 1px solid rgba(244, 194, 122, .35); border-radius: 999px; padding: 3px 8px;
+  }
+  #panel button.chip:hover { background: rgba(244, 194, 122, .12); }
+  #panel .foot { display: flex; justify-content: flex-end; margin-top: 4px; }
 </style>
 </head>
 <body>
 <video id="v" playsinline autoplay muted></video>
 <div id="hint">🔥 click to warm up (sound on) · F for fullscreen</div>
 <audio id="m" playsinline></audio>
-<button id="music" type="button" aria-label="Play music"></button>
+<button id="tune" class="ctl" type="button" aria-label="Room sound settings" aria-expanded="false">
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 4v16M12 4v16M19 4v16"/><circle cx="5" cy="15" r="2.2" fill="currentColor"/><circle cx="12" cy="8" r="2.2" fill="currentColor"/><circle cx="19" cy="13" r="2.2" fill="currentColor"/></svg>
+</button>
+<button id="music" class="ctl" type="button" aria-label="Play music"></button>
+<div id="panel" role="dialog" aria-label="Room sound">
+  <div id="presets"></div>
+  <div id="sliders"></div>
+  <div class="foot"><button class="chip" id="reset" type="button">reset</button></div>
+</div>
 <script src="/hls.min.js"></script>
 <script>
   const v = document.getElementById('v'), hint = document.getElementById('hint');
@@ -50,14 +77,167 @@
   }
   load();
 
-  // ---- background music: its own stream, so it can be paused separately ----
+  // ---- background music ---------------------------------------------------
+  // Plays the server's clean music stream (/music/dry.m3u8) through a Web Audio
+  // "room" so every effect can be changed live from the panel:
+  //   record -> wobble -> crackle -> thin speaker -> room reverb -> wall muffle
+  // Without Media Source Extensions (iPhone Safari) it falls back to the
+  // server's pre-baked version (/music/music.m3u8) and hides the panel.
   const m = document.getElementById('m'), btn = document.getElementById('music');
-  const msrc = '/music/music.m3u8';
+  const tune = document.getElementById('tune'), panel = document.getElementById('panel');
+  const LIVE_FX = !!(window.Hls && Hls.isSupported() && (window.AudioContext || window.webkitAudioContext));
+  const msrc = LIVE_FX ? '/music/dry.m3u8' : '/music/music.m3u8';
   const PLAY = '<svg viewBox="0 0 24 24" width="13" height="13"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>';
   const PAUSE = '<svg viewBox="0 0 24 24" width="13" height="13"><rect x="7" y="5.5" width="3.5" height="13" rx="1" fill="currentColor"/><rect x="13.5" y="5.5" width="3.5" height="13" rx="1" fill="currentColor"/></svg>';
-  let mhls = null, musicOn = false, fadeTimer = null;
+  let mhls = null, musicOn = false, stopTimer = null;
   btn.innerHTML = PLAY;
 
+  // ---- settings: every slider is 0..1 except volume ----
+  const SLIDERS = [
+    { key: 'volume',  label: 'Volume',    max: 1.5, show: x => Math.round(x * 100) + '%' },
+    { key: 'muffle',  label: 'Muffle',    show: x => fmtHz(muffleHz(x)), hint: 'how many walls away' },
+    { key: 'tinny',   label: 'Tinny',     show: x => fmtHz(tinnyHz(x)),  hint: 'small speaker, no bass' },
+    { key: 'size',    label: 'Room size', show: x => roomSec(x).toFixed(1) + ' s' },
+    { key: 'echo',    label: 'Echo',      show: pct },
+    { key: 'crackle', label: 'Crackle',   show: pct, hint: 'vinyl dust' },
+    { key: 'wobble',  label: 'Wobble',    show: pct, hint: 'warped record' },
+  ];
+  const PRESETS = {
+    'Next room':  { muffle: .45, tinny: .44, size: .35, echo: .35, crackle: .5, wobble: .15 },
+    'Same room':  { muffle: .08, tinny: .25, size: .3,  echo: .22, crackle: .4, wobble: .1  },
+    'Downstairs': { muffle: .72, tinny: .3,  size: .45, echo: .3,  crackle: .2, wobble: .1  },
+    'Big hall':   { muffle: .2,  tinny: .3,  size: .9,  echo: .7,  crackle: .25, wobble: .08 },
+    'Old radio':  { muffle: .3,  tinny: .88, size: .12, echo: .1,  crackle: .9, wobble: .4  },
+    'Clean':      { muffle: 0,   tinny: 0,   size: .2,  echo: 0,   crackle: 0,  wobble: 0   },
+  };
+  const muffleHz = x => 16000 * Math.pow(300 / 16000, x);   // 16 kHz (open) .. 300 Hz (through a wall)
+  const tinnyHz  = x => 20 * Math.pow(60, x);                // 20 Hz (full bass) .. 1.2 kHz (tin can)
+  const roomSec  = x => 0.3 + x * 3.7;                       // reverb tail
+  const fmtHz = f => f >= 1000 ? (f / 1000).toFixed(1) + ' kHz' : Math.round(f) + ' Hz';
+  function pct(x) { return Math.round(x * 100) + '%'; }
+  const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+
+  let DEFAULTS = Object.assign({ volume: .8 }, PRESETS['Next room']);
+  let fx = Object.assign({}, DEFAULTS);
+  try { Object.assign(fx, JSON.parse(localStorage.getItem('cozy-music') || '{}')); } catch (e) {}
+  // the container's MUSIC_* settings become the defaults
+  fetch('/config.json').then(r => r.json()).then(c => {
+    const mc = c.music || {};
+    DEFAULTS = Object.assign({}, DEFAULTS, {
+      volume: clamp(mc.volume ?? .8, 0, 1.5),
+      muffle: clamp(Math.log((mc.muffle ?? 3200) / 16000) / Math.log(300 / 16000)),
+      echo: clamp(mc.room ?? .35), crackle: clamp(mc.crackle ?? .5),
+    });
+    if (!localStorage.getItem('cozy-music')) { fx = Object.assign({}, DEFAULTS); syncSliders(); applyFx(); }
+  }).catch(() => {});
+
+  // ---- the audio graph ----
+  let ac = null, N = {}, lastSize = null, irTimer = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    const g = () => ac.createGain();
+    const f = (type, freq, q) => { const b = ac.createBiquadFilter(); b.type = type; b.frequency.value = freq; if (q) b.Q.value = q; return b; };
+    const src = ac.createMediaElementSource(m);
+
+    // warped record: slow wow + fast flutter wiggling a short delay
+    N.wob = ac.createDelay(0.1); N.wob.delayTime.value = 0.012;
+    N.wowG = g(); N.flutG = g();
+    const wow = ac.createOscillator(); wow.frequency.value = 0.55;
+    const flut = ac.createOscillator(); flut.frequency.value = 6.3;
+    wow.connect(N.wowG).connect(N.wob.delayTime); flut.connect(N.flutG).connect(N.wob.delayTime);
+    wow.start(); flut.start();
+
+    // vinyl crackle: a looped, generated bed of pops and hiss
+    const crackle = ac.createBufferSource(); crackle.buffer = makeCrackle(); crackle.loop = true;
+    N.crackG = g(); crackle.connect(f('bandpass', 2400, .6)).connect(N.crackG); crackle.start();
+
+    N.tinny = f('highpass', 20, .9);
+    src.connect(N.wob).connect(N.tinny); N.crackG.connect(N.tinny);
+
+    // the room: dry + reverb
+    N.dry = g(); N.wet = g(); N.conv = ac.createConvolver();
+    N.tinny.connect(N.dry); N.tinny.connect(N.conv).connect(N.wet);
+
+    // the wall between you and the speaker: two stacked low-passes for a steep, thuddy roll-off
+    N.lp1 = f('lowpass', 16000, .5); N.lp2 = f('lowpass', 16000, .5);
+    N.dry.connect(N.lp1); N.wet.connect(N.lp1); N.lp1.connect(N.lp2);
+
+    N.vol = g(); N.fade = g(); N.fade.gain.value = 0;
+    const limit = ac.createDynamicsCompressor();
+    limit.threshold.value = -6; limit.ratio.value = 12; limit.attack.value = .003; limit.release.value = .25;
+    N.lp2.connect(N.vol).connect(N.fade).connect(limit).connect(ac.destination);
+    applyFx();
+  }
+  function makeCrackle() {
+    const sr = ac.sampleRate, len = sr * 13, buf = ac.createBuffer(2, len, sr);
+    for (let c = 0; c < 2; c++) {
+      const d = buf.getChannelData(c); let env = 0;
+      for (let i = 0; i < len; i++) {
+        env = Math.random() < 0.00011 ? 0.25 + 0.75 * Math.random() ** 3 : env * 0.93;
+        d[i] = (Math.random() * 2 - 1) * (0.012 + env);
+      }
+    }
+    return buf;
+  }
+  function makeRoom(x) {   // synthetic impulse response: short pre-delay, then a decaying noise tail
+    const sr = ac.sampleRate, dur = roomSec(x), pre = Math.floor(sr * (0.004 + x * 0.035));
+    const len = Math.floor(sr * dur), buf = ac.createBuffer(2, pre + len, sr);
+    for (let c = 0; c < 2; c++) {
+      const d = buf.getChannelData(c);
+      for (let i = 0; i < len; i++) d[pre + i] = (Math.random() * 2 - 1) * Math.exp(-6.9 * i / len);
+    }
+    return buf;
+  }
+  function applyFx() {
+    if (!ac) return;
+    const t = ac.currentTime, set = (p, v) => p.setTargetAtTime(v, t, 0.05);
+    set(N.vol.gain, fx.volume);
+    set(N.lp1.frequency, muffleHz(fx.muffle)); set(N.lp2.frequency, muffleHz(fx.muffle));
+    set(N.tinny.frequency, tinnyHz(fx.tinny));
+    set(N.dry.gain, 1 - fx.echo * 0.55); set(N.wet.gain, fx.echo * 1.4);
+    set(N.crackG.gain, fx.crackle * 0.5);
+    set(N.wowG.gain, fx.wobble * 0.0028); set(N.flutG.gain, fx.wobble * 0.00022);
+    if (fx.size !== lastSize) {       // rebuilding the reverb is heavier, so wait for the slider to settle
+      clearTimeout(irTimer);
+      irTimer = setTimeout(() => { lastSize = fx.size; N.conv.buffer = makeRoom(fx.size); }, lastSize === null ? 0 : 150);
+    }
+  }
+
+  // ---- the panel ----
+  const sliders = document.getElementById('sliders'), inputs = {};
+  for (const sd of SLIDERS) {
+    const row = document.createElement('label'); row.className = 'row';
+    if (sd.hint) row.title = sd.hint;
+    row.innerHTML = `<span>${sd.label}</span><input type="range" min="0" max="${sd.max || 1}" step="0.01"><span class="val"></span>`;
+    const inp = row.querySelector('input'), val = row.querySelector('.val');
+    inp.oninput = () => { fx[sd.key] = +inp.value; val.textContent = sd.show(fx[sd.key]); save(); applyFx(); };
+    inputs[sd.key] = { inp, val, sd };
+    sliders.appendChild(row);
+  }
+  function syncSliders() {
+    for (const k in inputs) { const { inp, val, sd } = inputs[k]; inp.value = fx[k]; val.textContent = sd.show(fx[k]); }
+  }
+  const save = () => localStorage.setItem('cozy-music', JSON.stringify(fx));
+  const presets = document.getElementById('presets');
+  for (const name in PRESETS) {
+    const b = document.createElement('button'); b.className = 'chip'; b.type = 'button'; b.textContent = name;
+    b.onclick = () => { Object.assign(fx, PRESETS[name]); syncSliders(); save(); applyFx(); };
+    presets.appendChild(b);
+  }
+  document.getElementById('reset').onclick = () => { fx = Object.assign({}, DEFAULTS); syncSliders(); save(); applyFx(); };
+  syncSliders();
+
+  function setPanel(open) {
+    panel.classList.toggle('open', open); tune.classList.toggle('active', open);
+    tune.setAttribute('aria-expanded', open);
+  }
+  tune.onclick = e => { e.stopPropagation(); setPanel(!panel.classList.contains('open')); };
+  panel.onclick = e => e.stopPropagation();
+  document.addEventListener('click', () => setPanel(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') setPanel(false); });
+
+  // ---- playback ----
   function loadMusic() {          // (re)connect at the live edge of the music stream
     unloadMusic();
     if (window.Hls && Hls.isSupported()) {
@@ -73,32 +253,27 @@
     if (mhls) { mhls.destroy(); mhls = null; }
     m.removeAttribute('src'); m.load();
   }
-  function fadeTo(target, done) {          // gentle fade (iOS ignores volume, so it just cuts there)
-    clearInterval(fadeTimer);
-    fadeTimer = setInterval(() => {
-      const d = target - m.volume;
-      if (Math.abs(d) < 0.03) { m.volume = target; clearInterval(fadeTimer); done && done(); }
-      else m.volume += d * 0.15;
-    }, 40);
-  }
   function setMusic(on) {
     musicOn = on;
     btn.innerHTML = on ? PAUSE : PLAY;
     btn.setAttribute('aria-label', on ? 'Pause music' : 'Play music');
+    clearTimeout(stopTimer);
     if (on) {
-      loadMusic();
-      m.volume = 0; m.play().catch(() => {}); fadeTo(1);
+      if (LIVE_FX) { initAudio(); ac.resume(); N.fade.gain.setTargetAtTime(1, ac.currentTime, 0.3); }
+      loadMusic(); m.play().catch(() => {});
     } else {
-      fadeTo(0, () => { if (!musicOn) { m.pause(); unloadMusic(); } });
+      if (LIVE_FX && ac) N.fade.gain.setTargetAtTime(0, ac.currentTime, 0.12);
+      stopTimer = setTimeout(() => { m.pause(); unloadMusic(); if (ac) ac.suspend(); }, LIVE_FX ? 700 : 0);
     }
   }
   btn.onclick = e => { e.stopPropagation(); setMusic(!musicOn); };
 
-  // only show the button if the container has music to play
+  // only show the controls if the container has music to play
   (function checkMusic(tries) {
     fetch(msrc, { method: 'HEAD', cache: 'no-store' }).then(r => {
       if (!r.ok) throw 0;
       btn.classList.add('ready');
+      if (LIVE_FX) tune.classList.add('ready');
     }).catch(() => { if (tries > 0) setTimeout(() => checkMusic(tries - 1), 5000); });
   })(6);   // the music stream takes a few seconds to appear after the container starts
 

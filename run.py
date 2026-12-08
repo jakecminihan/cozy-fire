@@ -175,7 +175,10 @@ def music_cmd():
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning",
            "-thread_queue_size", "64",
            "-re", "-f", "s16le", "-ar", str(SR), "-ac", str(CH), "-i", "pipe:0"]
-    chain = (f"[0:a]highpass=f=120,lowpass=f={MUSIC_MUFFLE},"
+    # [dry] is the untouched music for the web player, which applies the room
+    # effects itself (live-adjustable); the rest builds the pre-baked version.
+    chain = ("[0:a]asplit=2[raw][dry];"
+             f"[raw]highpass=f=120,lowpass=f={MUSIC_MUFFLE},"
              f"volume={MUSIC_VOLUME}[m];")
     if MUSIC_CRACKLE > 0:
         cmd += ["-re", "-f", "lavfi", "-i", VINYL]
@@ -187,12 +190,13 @@ def music_cmd():
         chain += ("[m]aecho=in_gain=0.8:out_gain=0.6:"
                   f"delays={'|'.join(map(str, ROOM_DELAYS))}:decays={decays}[m];")
     chain += "[m]alimiter=limit=0.9,aformat=channel_layouts=stereo[a]"
+    hls = ["-c:a", "aac", "-b:a", "128k",
+           "-f", "hls", "-hls_time", "4", "-hls_list_size", "6",
+           "-hls_flags", "delete_segments+omit_endlist+temp_file"]
     return cmd + [
-        "-filter_complex", chain, "-map", "[a]",
-        "-c:a", "aac", "-b:a", "128k",
-        "-f", "hls", "-hls_time", "4", "-hls_list_size", "6",
-        "-hls_flags", "delete_segments+omit_endlist+temp_file",
-        os.path.join(MUSIC_HLS, "music.m3u8"),
+        "-filter_complex", chain,
+        "-map", "[a]", *hls, os.path.join(MUSIC_HLS, "music.m3u8"),   # effects baked in (VLC)
+        "-map", "[dry]", *hls, os.path.join(MUSIC_HLS, "dry.m3u8"),   # clean (web player)
     ]
 
 
@@ -228,6 +232,19 @@ def music_forever():
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.split("?", 1)[0] == "/config.json":
+            body = json.dumps({"music": {
+                "volume": MUSIC_VOLUME, "muffle": MUSIC_MUFFLE,
+                "room": MUSIC_ROOM, "crackle": MUSIC_CRACKLE}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
+
     def translate_path(self, path):
         p = path.split("?", 1)[0]
         if p.startswith("/hls/"):
