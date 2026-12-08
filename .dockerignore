@@ -1,0 +1,5 @@
+# Keep (possibly huge) videos and music out of the build context; they're mounted at runtime.
+videos/
+music/
+.git/
+__pycache__/
