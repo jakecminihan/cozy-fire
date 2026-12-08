@@ -58,15 +58,20 @@
   let mhls = null, musicOn = false, fadeTimer = null;
   btn.innerHTML = PLAY;
 
-  function loadMusic() {
-    if (mhls) { mhls.destroy(); mhls = null; }
+  function loadMusic() {          // (re)connect at the live edge of the music stream
+    unloadMusic();
     if (window.Hls && Hls.isSupported()) {
       mhls = new Hls({ liveSyncDurationCount: 3 });
       mhls.loadSource(msrc); mhls.attachMedia(m);
-      mhls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) setTimeout(loadMusic, 3000); });
+      mhls.on(Hls.Events.MANIFEST_PARSED, () => { if (musicOn) m.play().catch(() => {}); });
+      mhls.on(Hls.Events.ERROR, (_, d) => { if (d.fatal && musicOn) setTimeout(loadMusic, 3000); });
     } else {
-      m.src = msrc;
+      m.src = msrc;                 // Safari / iOS play HLS natively
     }
+  }
+  function unloadMusic() {         // drop the connection entirely while paused
+    if (mhls) { mhls.destroy(); mhls = null; }
+    m.removeAttribute('src'); m.load();
   }
   function fadeTo(target, done) {          // gentle fade (iOS ignores volume, so it just cuts there)
     clearInterval(fadeTimer);
@@ -81,10 +86,10 @@
     btn.innerHTML = on ? PAUSE : PLAY;
     btn.setAttribute('aria-label', on ? 'Pause music' : 'Play music');
     if (on) {
-      if (mhls) mhls.startLoad(); else if (!m.src) loadMusic();
+      loadMusic();
       m.volume = 0; m.play().catch(() => {}); fadeTo(1);
     } else {
-      fadeTo(0, () => { if (!musicOn) { m.pause(); mhls && mhls.stopLoad(); } });
+      fadeTo(0, () => { if (!musicOn) { m.pause(); unloadMusic(); } });
     }
   }
   btn.onclick = e => { e.stopPropagation(); setMusic(!musicOn); };
@@ -94,8 +99,6 @@
     fetch(msrc, { method: 'HEAD', cache: 'no-store' }).then(r => {
       if (!r.ok) throw 0;
       btn.classList.add('ready');
-      loadMusic();
-      if (mhls) mhls.stopLoad();
     }).catch(() => { if (tries > 0) setTimeout(() => checkMusic(tries - 1), 5000); });
   })(6);   // the music stream takes a few seconds to appear after the container starts
 
